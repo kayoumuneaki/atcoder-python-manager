@@ -3,7 +3,14 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtGui import (
+    QAction,
+    QBrush,
+    QColor,
+    QFont,
+    QKeySequence,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -11,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -27,6 +35,9 @@ from core.runner import PythonRunner
 
 
 TIMEOUT_SECONDS = 5
+
+# テンプレートのフォルダ（テンプレート画面と同じ）
+TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 # 判定ごとの文字色（ダークテーマで読みやすい色）
 VERDICT_COLORS = {
@@ -140,6 +151,15 @@ class RunnerWidget(QWidget):
         toolbar.addWidget(self.save_button)
         toolbar.addWidget(self.save_state_label)
         toolbar.addStretch(1)
+
+        # テンプレート・辞書をカーソル位置に挿入する（押すたびにメニューを作る）
+        self.insert_button = QPushButton("挿入")
+        self.insert_button.setToolTip(
+            "テンプレートや辞書のコードをカーソル位置に入れます"
+        )
+        self.insert_button.clicked.connect(self.show_insert_menu)
+        toolbar.addWidget(self.insert_button)
+
         toolbar.addWidget(self.run_button)
         toolbar.addWidget(self.stop_button)
 
@@ -465,6 +485,119 @@ class RunnerWidget(QWidget):
         return answer == QMessageBox.StandardButton.Discard
 
     # ------------------------------------------------------------
+    # テンプレート・辞書の挿入
+    # ------------------------------------------------------------
+    def show_insert_menu(self):
+        """ボタンの下にメニューを出す。押すたびに作るので、追加・編集がすぐ反映される。"""
+        menu = self.create_insert_menu()
+        position = self.insert_button.mapToGlobal(
+            self.insert_button.rect().bottomLeft()
+        )
+        menu.exec(position)
+        # 閉じたら片付ける（押すたびに作るので、残すと溜まっていく）
+        menu.deleteLater()
+
+    @staticmethod
+    def add_menu_item(parent_menu, text, slot=None):
+        """メニュー項目を追加する。親を明示して Qt 側の持ち物にする
+        （親を指定しないと、Python 側で参照が切れた時点で項目が消えることがある）。
+        """
+        action = QAction(text, parent_menu)
+
+        if slot is None:
+            action.setEnabled(False)
+        else:
+            action.triggered.connect(lambda checked=False: slot())
+
+        parent_menu.addAction(action)
+        return action
+
+    @staticmethod
+    def add_submenu(parent_menu, title):
+        submenu = QMenu(title, parent_menu)
+        parent_menu.addMenu(submenu)
+        return submenu
+
+    def create_insert_menu(self):
+        """テンプレートと辞書の一覧メニューを新しく作って返す。"""
+        menu = QMenu(self)
+
+        # テンプレート：templates フォルダの .py ファイル
+        template_menu = self.add_submenu(menu, "テンプレート")
+        try:
+            files = sorted(
+                TEMPLATE_DIR.glob("*.py"),
+                key=lambda path: path.name.lower(),
+            )
+        except OSError:
+            files = []
+
+        for path in files:
+            self.add_menu_item(
+                template_menu,
+                path.name,
+                lambda p=path: self.insert_template(p),
+            )
+        if not files:
+            self.add_menu_item(template_menu, "（なし）")
+
+        # 辞書：カテゴリごとのサブメニュー
+        dictionary_menu = self.add_submenu(menu, "辞書")
+        try:
+            snippets = self.db.get_snippets()
+        except Exception:
+            snippets = []
+
+        categories = {}
+        for _snippet_id, title, category, code in snippets:
+            categories.setdefault(category or "Other", []).append(
+                (title, code)
+            )
+
+        for category in sorted(categories, key=str.lower):
+            category_menu = self.add_submenu(dictionary_menu, category)
+            for title, code in categories[category]:
+                self.add_menu_item(
+                    category_menu,
+                    title,
+                    lambda c=code: self.insert_code(c),
+                )
+        if not categories:
+            self.add_menu_item(dictionary_menu, "（なし）")
+
+        return menu
+
+    def insert_template(self, path):
+        try:
+            code = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            QMessageBox.critical(
+                self,
+                "読み込みエラー",
+                f"{path.name} を読み込めませんでした：\n{error}",
+            )
+            return
+
+        self.insert_code(code)
+
+    def insert_code(self, code):
+        """コードをカーソル位置に挿入する。
+
+        行の先頭に入れるときは、後ろのコードと続かないよう末尾に改行を足す。
+        """
+        if not code:
+            return
+
+        cursor = self.code_editor.textCursor()
+
+        if cursor.atBlockStart() and not code.endswith("\n"):
+            code += "\n"
+
+        cursor.insertText(code)
+        self.code_editor.setTextCursor(cursor)
+        self.code_editor.setFocus()
+
+    # ------------------------------------------------------------
     # 実行（1回）
     # ------------------------------------------------------------
     def is_busy(self):
@@ -475,6 +608,7 @@ class RunnerWidget(QWidget):
         self.run_button.setEnabled(not running)
         self.run_button.setText("実行中..." if running else "実行")
         self.test_all_button.setEnabled(not running)
+        self.insert_button.setEnabled(not running)
         self.stop_button.setEnabled(running)
 
     def run_code(self):
