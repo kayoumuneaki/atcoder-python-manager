@@ -20,7 +20,6 @@ from core.database import Database
 from ui.template import TemplateWidget
 from ui.snippets import SnippetsWidget
 from ui.runner import RunnerWidget
-from ui.editor import EditorWidget
 from ui.test_cases import TestCasesWidget
 
 
@@ -33,6 +32,17 @@ class MainWindow(QMainWindow):
 
         self.create_menu()
         self.create_ui()
+
+    def on_page_changed(self, index):
+        if self.stack.widget(index) is self.runner_widget:
+            self.runner_widget.reload_test_cases()
+
+    def closeEvent(self, event):
+        # 実行画面に未保存のコードがあれば、閉じる前に保存するか確認する
+        if not self.runner_widget.maybe_save():
+            event.ignore()
+            return
+        event.accept()
 
     def create_menu(self):
         menu_bar = self.menuBar()
@@ -66,7 +76,6 @@ class MainWindow(QMainWindow):
         items = [
             "ダッシュボード",
             "実行",
-            "エディタ",
             "テンプレート",
             "辞書登録",
             "テストケース",
@@ -82,7 +91,6 @@ class MainWindow(QMainWindow):
         icons = [
             QStyle.StandardPixmap.SP_ComputerIcon,
             QStyle.StandardPixmap.SP_MediaPlay,
-            QStyle.StandardPixmap.SP_FileIcon,
             QStyle.StandardPixmap.SP_DirIcon,
             QStyle.StandardPixmap.SP_FileDialogDetailedView,
             QStyle.StandardPixmap.SP_FileDialogListView,
@@ -124,10 +132,8 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(dashboard)
 
         runner_widget = RunnerWidget()
+        self.runner_widget = runner_widget
         self.stack.addWidget(runner_widget)
-
-        editor_widget = EditorWidget()
-        self.stack.addWidget(editor_widget)
 
         template_widget = TemplateWidget()
         self.stack.addWidget(template_widget)
@@ -144,7 +150,6 @@ class MainWindow(QMainWindow):
         # Settings 保存時に、設定を使う各画面へすぐ反映する
         settings.settings_saved.connect(dashboard.load_user_data)
         settings.settings_saved.connect(runner_widget.load_settings)
-        settings.settings_saved.connect(editor_widget.load_settings)
 
         # 全体レイアウト
         central_widget = QWidget()
@@ -162,6 +167,9 @@ class MainWindow(QMainWindow):
         self.navigation.currentRowChanged.connect(
             self.stack.setCurrentIndex
         )
+
+        # 実行画面を開いたとき、テストケース画面での追加・編集を反映する
+        self.stack.currentChanged.connect(self.on_page_changed)
 
         # 最初のページを選択
         self.navigation.setCurrentRow(0)
@@ -254,6 +262,32 @@ def main():
             background-color: #505258;
             border-radius: 4px;
             min-height: 20px;
+        }
+
+        QTabWidget::pane {
+            border: 1px solid #45474d;
+            border-radius: 5px;
+            top: -1px;
+        }
+
+        QTabBar::tab {
+            background-color: #25272b;
+            color: #9ca3af;
+            border: 1px solid #45474d;
+            border-bottom: none;
+            border-top-left-radius: 5px;
+            border-top-right-radius: 5px;
+            padding: 6px 14px;
+            margin-right: 2px;
+        }
+
+        QTabBar::tab:selected {
+            background-color: #36383d;
+            color: #e5e7eb;
+        }
+
+        QTabBar::tab:hover {
+            background-color: #45474d;
         }
     """)
 
